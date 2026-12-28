@@ -3,7 +3,7 @@ const $=id=>document.getElementById(id), {records,pages,group,volumes,warnings}=
 const esc=x=>String(x??'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 const byId=new Map([...records,...pages].map(r=>[r.id,r])), get=k=>byId.get(k), books=Object.fromEntries(volumes.map(v=>[v.id,v]));
 const picks=DB.picks.map(get),images=records.filter(r=>!['AI','EPS','PDF'].includes(r.g)),vectors=records.filter(r=>['AI','EPS'].includes(r.g));
-const norm=s=>String(s).normalize('NFKC').toLowerCase().replace(/\s/g,'').replace(/(?:第)?0*(\d{1,3})窟/g,'$1窟').replaceAll('伽陵频迦','迦陵频伽').replace(/([0-9]+)号洞窟/g,'$1窟');
+const S=AtlasSearch;
 const thumb=r=>'预览/'+(r.g==='PDF'?r.src:r.id)+'.webp';
 const dest=r=>r.large||thumb(r);
 const direct=r=>location.href.split('#')[0]+'#'+r.id;
@@ -11,19 +11,42 @@ const pageRef=r=>books[r.g].title+' · 第 '+r.p+' 页';
 const isPick=r=>DB.picks.includes(r.id);
 const label=r=>r.p?books[r.g].title:group[r.g];
 const desc=r=>r.title||r.desc||(r.s?'检索词 · '+r.s.slice(0,36):'图版或无文字页');
-let all=[],per=48,start=0,mode='all',active,trail=[],terms=[],subset=[],pagecache=[],hold=false;
+let all=[],per=48,start=0,mode='all',active,trail=[],terms=[],hold=false,query,onlyHares=false,seenHares=0,totalHit=0;
 const kinds={all:'全库',picks:'精选图',images:'图像',vectors:'矢量',books:'书目',pages:'书页'};
 const sel=$('filter'),q=$('q'),style=$('style'),pop=$('pop'),info=$('info');
 for(const r of [...records,...pages]){
- let extra=r.g.startsWith('M')?'莫高窟'+r.g.slice(1)+'窟':'';
+ let extra=r.g.startsWith('M')&&!/榆林窟|西千佛洞/.test((r.title||'')+(r.desc||''))?'莫高窟'+r.g.slice(1)+'窟':'';
  if(['M290-227','M014-037','M009-113','M085-037','M112-135','M428-132','PDF-019_215'].includes(r.id))extra+=' 神兽 瑞兽 造型 藏兽';
  if(['M085-193','M085-194','PDF-023_141'].includes(r.id))extra+=' 铜镜心愿铺 镜子 道具';
  if(['M428-129','M428-131','G-044','D-067'].includes(r.id))extra+=' 双人 合作 解谜 机关';
  if(['M112-113','M112-004','M154-058'].includes(r.id))extra+=' 初遇 信任 等待 靠近';
- if(!r.p && r.src && get(r.src).title)extra+=' '+get(r.src).title;
- r.primary=norm([r.id,r.name,r.title,r.side,extra,r.terms].join('|'));
- r.more=norm([r.desc,r.idea,r.note,label(r),r.p?'第'+r.p+'页':'',r.terms,r.block].join('|'));
- r.text=r.p?norm(r.s):'';
+ const cross={'M420-129':['PDF-013_163'],'PDF-013_163':['M420-129'],'PDF-013_161':['PDF-013_162','D-063'],'PDF-013_162':['PDF-013_161'],'PDF-013_229':['PDF-013_230'],'PDF-013_230':['PDF-013_229'],'PDF-013_174':['D-062'],'D-062':['PDF-013_174'],'D-063':['PDF-013_161'],'D-072':['PDF-014_020'],'PDF-014_020':['D-072']}[r.id];
+ if(cross)for(const id of cross)if(!r.refs.includes(id))r.refs.push(id);
+ if(r.id==='M420-129')r.src=cross[0];
+ if(r.id==='Z-080'){
+   r.desc='三只兔子共用三耳，井心外围有同心圆、飞天和翼兽。构图近似 D-063，未据此认定窟号。';
+   if(!r.refs.includes('D-063'))r.refs.push('D-063');
+ }
+ if(r.id==='D-062'||r.id==='D-063')r.desc=r.id==='D-062'?'黑色莲瓣环绕井心，绿底上三只白兔相逐。':'井心橙黄底，三只黑兔共耳，斜方框四角有飞天和翼兽。';
+ if(r.id==='PDF-001_062'||r.id==='PDF-001_063')r.title=r.title.split(' 尖齿放射')[0]+' '+get(r.refs[0]).desc;
+ if(r.id==='PDF-013_161')r.note='图 139 的图注见文件第 162 页。';
+ if(r.id==='PDF-013_230')r.note='看上半页左侧蓝色方格。图 212 的图注在文件第 229 页，三兔画在平台栏楯上。';
+ if(r.terms)r.terms=r.terms.replace(/云海与云托/g,'云托');
+ const related=!r.p&&r.g!=='PDF'&&r.src?get(r.src)?.title:'';
+ const plate=S.annotated[r.id];
+ if(plate){
+   r.hares=plate[0];r.visual=plate[1];
+   if(plate[3])r.detail='hares/'+plate[3]+'.jpg';
+   extra+='|'+plate[1]+'|'+plate[2];
+   if(!r.title)r.title=plate[1];
+ }
+ if(r.g==='Z'||r.g==='L'||r.g==='EPS')extra+='|藻井';
+ if(r.g==='EPS'||r.g==='AI')extra+='|矢量';
+ const phrase=r.id==='D-072'?r.desc.split('。')[0]:r.desc;
+ const medium=r.p?'书页':r.g==='PDF'?'书目':r.g.startsWith('M')?'照片':r.g==='D'?'整理图':'';
+ const locationTag=/榆林窟|西千佛洞/.test((r.title||'')+(phrase||''))?'':(/第?\d+窟/.test(r.side||'')&&r.g==='D'?'莫高窟':'');
+ r.lookup=S.fields(r.id,[r.id,r.name,r.title,r.side,extra,r.terms,r.terms,locationTag].join('|'),
+ [phrase,r.idea,r.note,label(r),r.p?'第'+r.p+'页':'',r.block,medium,related].join('|'),r.p?r.s:'');
 }
 function options(){
  const vals=mode==='pages'?volumes.map(v=>[v.id,v.title]):Object.entries(group).filter(([k])=>mode==='vectors'?['AI','EPS'].includes(k):!['AI','EPS','PDF'].includes(k));
@@ -36,7 +59,15 @@ function switchMode(t,clear=false){
  mode=t;if(clear)q.value='';options();document.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.tab===t)));
 }
 function update(){
- terms=q.value.trim().split(/[\s，、,]+/).map(norm).filter(Boolean);start=0;
+ const raw=q.value.trim();
+ query=S.prepare(raw,$('literal').checked);terms=query.keys;start=0;
+ if(location.protocol==='https:'||location.protocol==='http:'){
+   const u=new URL(location.href);
+   if(raw)u.searchParams.set('q',raw);else u.searchParams.delete('q');
+   if(u.href!==location.href)history.replaceState(history.state,'',u);
+ }
+ if(!query.hare)onlyHares=false;
+ seenHares=0;totalHit=0;
  let source=({picks,images,vectors,books:records.filter(r=>r.g==='PDF'),pages})[mode]||[...records,...pages];
  if(sel.value)source=source.filter(r=>r.g===sel.value);
  if(style.value==='rep')source=source.filter(r=>r.representative);
@@ -47,15 +78,15 @@ function update(){
  if(terms.length){
    all=[];
    for(const r of source){
-     let s=boost(r),ok=true;
-     for(const t of terms){
-       if(r.primary.includes(t))s+=60;
-       else if(r.more.includes(t))s+=34;
-       else if(r.text.includes(t))s+=4;
-       else {ok=false;break}
-     }
-     if(ok){r.score=s-(r.dup?8:0);all.push(r)}
+     const score=S.score(r.lookup,query);
+     if(score<0)continue;
+     r.score=score+boost(r)-(r.dup?8:0);
+     if(query.hare&&r.hares){seenHares++;r.score+=300+3*r.hares}
+     all.push(r);
    }
+   totalHit=all.length;
+   if(!seenHares)onlyHares=false;
+   if(onlyHares)all=all.filter(r=>r.hares);
    if(mode!=='pages'||!sel.value)all.sort((a,b)=>b.score-a.score);
  }else if(mode==='all'){
    all=[...picks,...records.filter(r=>!isPick(r)),...pages];
@@ -69,13 +100,29 @@ function display(r){
    const pos=Math.min(...terms.map(t=>r.s.toLowerCase().indexOf(t)).filter(i=>i>=0));
    if(isFinite(pos))msg=r.s.slice(Math.max(0,pos-14),pos+34);
  }
- return '<button class="plate" data-id="'+r.id+'"><span class="mount"><img loading="lazy" decoding="async" alt="" src="'+thumb(r)+'"></span><span class="meta"><em>'+esc(meta)+'</em>'+esc(label(r))+'</span><b>'+esc(desc(r))+'</b><span class="note">'+esc(msg)+'</span></button>';
+ const useDetail=query.hare&&r.p&&r.detail;
+ if(query.hare&&r.hares)msg=useDetail?(r.id==='PDF-013_230'?'栏楯局部':'井心局部')+' · 点开可对照整页':r.g==='D'?'整理图 · 点开可对照井心':r.g==='Z'?'图案素材 · 窟号待核':'壁画照片 · 可对照图版';
+ else if(query.hare&&r.p)msg='相关书页 · '+(msg||r.s.slice(0,36)||'见图注');
+ return '<button class="plate" data-id="'+r.id+'"><span class="mount"><img loading="lazy" decoding="async" alt="" src="'+(useDetail?r.detail:thumb(r))+'"></span><span class="meta"><em>'+esc(meta)+'</em>'+esc(label(r))+'</span><b>'+esc(query.hare&&r.hares?r.visual:desc(r))+'</b><span class="note">'+esc(msg)+'</span></button>';
 }
 function paint(){
  $('results').innerHTML=all.slice(start,start+per).map(display).join('');
  $('empty').hidden=!!all.length;
+ $('matchTools').hidden=!terms.length;
+ $('hares').hidden=!seenHares;
+ $('hares').textContent=onlyHares?'全部匹配（'+totalHit+'）':'只看已核三兔图（'+seenHares+'）';
+ $('hares').setAttribute('aria-pressed',onlyHares);
+ $('tips').replaceChildren();
+ if(!all.length){
+   const trial=[...new Set([...S.hints(query.phrase),...terms.filter(t=>t!==query.phrase)])].slice(0,5);
+   for(const t of trial){
+     const a=document.createElement('button');a.className='plain';a.textContent='搜「'+t+'」';
+     a.onclick=()=>{q.value=t;$('literal').checked=false;newTab('all')};$('tips').append(a);
+   }
+ }
  const msg=mode==='all'&&!terms.length?'含 '+picks.length+' 张精选，支持跨书页检索。':mode==='pages'?'页码按 PDF 文件计。检索词来自文字识别，供定位。':mode==='books'?'书目含 3 份重复副本。选书后可逐页查看。':mode==='picks'?'打开图片查看出处、关联图像和创作联想。':(warnings[sel.value]||'描述按相邻画面分组，点图可看原文件名。');
- $('count').innerHTML='<b>'+all.length.toLocaleString()+' 项</b>　'+esc(msg)+(terms.some(t=>t.includes('云'))?'　<a href="clouds/index.html">查看云专题的 30 张图例</a>':'');
+ const help=!terms.length?msg:query.exact?'按原词查找':seenHares&&!onlyHares?'已核对的三兔图排在前面':onlyHares?'图录与书页可能收录同一幅画':terms.length>1?'同时匹配「'+terms.join('」「')+'」':'优先显示题名与图注匹配项';
+ $('count').innerHTML='<b>'+all.length.toLocaleString()+' 项</b>　'+esc(help)+(terms.some(t=>t.includes('云'))?'　<a href="clouds/index.html">查看云专题的 30 张图例</a>':'');
  $('pager').innerHTML=all.length>per?'<button class="btn outline" id="before">上一页</button><span>'+(1+start/per)+' / '+Math.ceil(all.length/per)+'</span><button class="btn outline" id="after">下一页</button>':'';
  if($('before')){
    $('before').disabled=!start;$('after').disabled=start+per>=all.length;
@@ -84,12 +131,14 @@ function paint(){
 }
 function newTab(t,clear=false){switchMode(t,clear);update()}
 for(const btn of document.querySelectorAll('[data-tab]'))btn.onclick=()=>newTab(btn.dataset.tab,btn.dataset.tab==='picks');
-function reset(){newTab('all',true);q.focus()}
+function reset(){clearTimeout(timer);onlyHares=false;$('literal').checked=false;newTab('all',true);q.focus()}
+$('hares').onclick=()=>{onlyHares=!onlyHares;update()};
+$('literal').onchange=()=>{onlyHares=false;update()};
 $('reset').onclick=reset;$('broaden').onclick=e=>{e.preventDefault();newTab('all')};
 sel.onchange=()=>{$('number').value=1;update()};style.onchange=update;
 let timer;
 q.oncompositionstart=()=>{hold=true};q.oncompositionend=()=>{hold=false;search()};
-function search(){if(hold)return;clearTimeout(timer);timer=setTimeout(()=>{if(mode==='picks')switchMode('all');update()},110)}
+function search(){if(hold)return;clearTimeout(timer);onlyHares=false;timer=setTimeout(()=>{if(mode==='picks')switchMode('all');update()},110)}
 q.oninput=search;
 q.onkeydown=e=>{if(e.key==='Enter'&&!hold&&!e.isComposing){clearTimeout(timer);if(mode==='picks')switchMode('all');update()}};
 $('go').onclick=()=>{let i=$('number');if(i.reportValidity()&&sel.value)show(sel.value+'_'+String(Math.min(+i.max,Math.max(1,+i.value))).padStart(3,'0'))};
@@ -131,6 +180,22 @@ function show(k,follow=false){
    (more?'<p class="note">'+esc(more)+'</p>':'')+
    (r.s?'<details><summary>书页检索词（文字识别，供定位）</summary><p>'+esc(r.s)+'</p></details>':'')+
    '<p class="path">'+esc(location.protocol==='file:'?k:direct(r))+'</p>';
+ if(r.detail){
+   const toggle=document.createElement('button'),original=focus.getAttribute('src');
+   let zoomed=false;
+   toggle.className='btn outline';toggle.id='detailToggle';
+   const swap=flag=>{
+     zoomed=flag;focus.src=zoomed?r.detail:original;
+     toggle.textContent=zoomed?(r.p?'看整页':'看全图'):'看三兔局部';
+     toggle.setAttribute('aria-pressed',zoomed);
+   };
+   toggle.onclick=()=>swap(!zoomed);
+   info.querySelector('.actions').prepend(toggle);swap(Boolean(query.hare&&r.p));
+   if(['PDF-013_161','PDF-013_174','PDF-014_113','PDF-014_175'].includes(k)){
+     const n=document.createElement('p');n.className='note';n.textContent='井心细节较模糊，三兔题材据原书图注。';
+     toggle.parentElement.after(n)
+   }
+ }
  if(v)$('inbook').onclick=()=>bookGo(v.id,r.p||1);
  $('copy').onclick=async()=>{try{await navigator.clipboard.writeText(path);$('copy').textContent='已复制'}catch{const range=document.createRange();range.selectNodeContents(info.querySelector('.path'));let s=getSelection();s.removeAllRanges();s.addRange(range);$('copy').textContent='已选中，按 Ctrl+C'}};
  $('prev').disabled=!adjacent(-1);$('next').disabled=!adjacent(1);
@@ -154,6 +219,7 @@ $('results').onclick=e=>{const el=e.target.closest('[data-id]');if(el)show(el.da
 info.onclick=e=>{const el=e.target.closest('[data-related]');if(el)show(el.dataset.related,true)};
 pop.onkeydown=e=>{if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();turn(e.key==='ArrowRight'?1:-1)}};
 pop.onclick=e=>{if(e.target===pop)pop.close()};
+q.value=(q.value||new URLSearchParams(location.search).get('q')||'').slice(0,100);
 newTab('all');
 function syncItem(){
  const id=location.hash.slice(1);
@@ -166,3 +232,5 @@ pop.addEventListener('close',()=>{
 });
 window.addEventListener('hashchange',syncItem);
 syncItem();
+
+document.getElementById('boot')?.remove();
