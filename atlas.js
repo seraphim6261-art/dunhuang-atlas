@@ -12,7 +12,11 @@ const isPick=r=>DB.picks.includes(r.id);
 const label=r=>r.p?books[r.g].title:group[r.g];
 const desc=r=>r.title||r.desc||(r.s?'检索词 · '+r.s.slice(0,36):'图版或无文字页');
 let all=[],per=48,start=0,mode='all',active,trail=[],terms=[],hold=false,query,onlyHares=false,seenHares=0,totalHit=0;
-const kinds={all:'全库',picks:'精选图',images:'图像',vectors:'矢量',books:'书目',pages:'书页'};
+const kinds={all:'全库',recent:'新增',picks:'精选图',images:'图像',vectors:'矢量',books:'书目',pages:'书页'};
+const batches=['纹样图鉴','石窟线描','隋唐五代','魏晋南北朝','两宋','秦汉','商周','春秋战国','元明','清代','青铜器'];
+const featured=['PDF-033','XJ-070','ST-241','WJ-345','XJ-119','QTG-033','QD-366','LS-135','XJ-187','ST-242','XJ-047','QH-091','XJ-130','CQ-013','YM-022','SZ-006','QD-174','XJ-001','XJ-113','ST-036'];
+const recent=[...featured.map(get),...records.filter(r=>r.batch&&!featured.includes(r.id))];
+const newPages=pages.filter(r=>r.batch);
 const sel=$('filter'),q=$('q'),style=$('style'),pop=$('pop'),info=$('info');
 for(const r of [...records,...pages]){
  let extra=r.g.startsWith('M')&&!/榆林窟|西千佛洞/.test((r.title||'')+(r.desc||''))?'莫高窟'+r.g.slice(1)+'窟':'';
@@ -40,7 +44,7 @@ for(const r of [...records,...pages]){
    extra+='|'+plate[1]+'|'+plate[2];
    if(!r.title)r.title=plate[1];
  }
- if(r.g==='Z'||r.g==='L'||r.g==='EPS')extra+='|藻井';
+ if(r.g==='Z'||r.g==='L'||r.g==='EPS'&&!r.batch)extra+='|藻井';
  if(r.g==='EPS'||r.g==='AI')extra+='|矢量';
  const phrase=r.id==='D-072'?r.desc.split('。')[0]:r.desc;
  const medium=r.p?'书页':r.g==='PDF'?'书目':r.g.startsWith('M')?'照片':r.g==='D'?'整理图':'';
@@ -49,11 +53,12 @@ for(const r of [...records,...pages]){
  [phrase,r.idea,r.note,label(r),r.p?'第'+r.p+'页':'',r.block,medium,related].join('|'),r.p?r.s:'');
 }
 function options(){
- const vals=mode==='pages'?volumes.map(v=>[v.id,v.title]):Object.entries(group).filter(([k])=>mode==='vectors'?['AI','EPS'].includes(k):!['AI','EPS','PDF'].includes(k));
- sel.innerHTML='<option value="">'+(mode==='pages'?'全部图书':'全部目录')+'</option>'+vals.map(([k,t])=>'<option value="'+k+'">'+esc(t)+'</option>').join('');
- $('filterbox').hidden=!['images','vectors','pages'].includes(mode);
- $('stylebox').hidden=!['images','vectors'].includes(mode);
- style.value='all';$('style').options[1].hidden=mode!=='images';
+ const vals=mode==='recent'?batches.map(k=>[k,k==='纹样图鉴'?'敦煌经典纹样图鉴':k]):mode==='pages'?volumes.map(v=>[v.id,v.title]):Object.entries(group).filter(([k])=>mode==='vectors'?['AI','EPS'].includes(k):!['AI','EPS','PDF'].includes(k));
+ sel.innerHTML='<option value="">'+(mode==='recent'?'全部新增':mode==='pages'?'全部图书':'全部目录')+'</option>'+vals.map(([k,t])=>'<option value="'+k+'">'+esc(t)+'</option>').join('');
+ $('filterbox').hidden=!['images','vectors','pages','recent'].includes(mode);
+ $('stylebox').hidden=!['images','vectors','recent'].includes(mode);
+ style.value=mode==='recent'?'rep':'all';style.options[1].hidden=!['images','recent'].includes(mode);
+ style.options[0].textContent=mode==='recent'?'逐个文件':'逐张';
 }
 function switchMode(t,clear=false){
  mode=t;if(clear)q.value='';options();document.querySelectorAll('[data-tab]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.tab===t)));
@@ -61,16 +66,21 @@ function switchMode(t,clear=false){
 function update(){
  const raw=q.value.trim();
  query=S.prepare(raw,$('literal').checked);terms=query.keys;start=0;
+ const targetId=/^[A-Za-z]+\d*[-_]?\d{3}(?:[_-]?\d{3})?$/.test(raw)?raw.toLowerCase().replace(/[-_]/g,''):'';
  if(location.protocol==='https:'||location.protocol==='http:'){
    const u=new URL(location.href);
    if(raw)u.searchParams.set('q',raw);else u.searchParams.delete('q');
+   if(mode==='recent')u.searchParams.set('tab','recent');else u.searchParams.delete('tab');
+   if(mode==='recent'&&sel.value)u.searchParams.set('batch',sel.value);else u.searchParams.delete('batch');
    if(u.href!==location.href)history.replaceState(history.state,'',u);
  }
  if(!query.hare)onlyHares=false;
  seenHares=0;totalHit=0;
- let source=({picks,images,vectors,books:records.filter(r=>r.g==='PDF'),pages})[mode]||[...records,...pages];
- if(sel.value)source=source.filter(r=>r.g===sel.value);
- if(style.value==='rep')source=source.filter(r=>r.representative);
+ let source=({recent,picks,images,vectors,books:records.filter(r=>r.g==='PDF'),pages})[mode]||[...records,...pages];
+ if(mode==='recent'&&(terms.length||sel.value==='纹样图鉴'))source=source.concat(newPages);
+ if(sel.value)source=source.filter(r=>mode==='recent'?r.batch===sel.value:r.g===sel.value);
+ $('stylebox').hidden=!['images','vectors','recent'].includes(mode)||mode==='recent'&&sel.value==='纹样图鉴';
+ if(style.value==='rep'&&!(mode==='recent'&&terms.length))source=source.filter(r=>r.representative||r.p);
  if(style.value==='distinct')source=source.filter(r=>!r.dup);
  $('pbox').hidden=!(mode==='pages'&&sel.value);
  if(!$('pbox').hidden)$('number').max=books[sel.value].count;
@@ -78,16 +88,29 @@ function update(){
  if(terms.length){
    all=[];
    for(const r of source){
+     if(query.hare&&r.hares&&r.g==='PDF-033'&&terms.some(t=>/^\d{2,3}窟?$/.test(t)&&!r.visual.includes(t.replace('窟','')+'窟')))continue;
      const score=S.score(r.lookup,query);
      if(score<0)continue;
      r.score=score+boost(r)-(r.dup?8:0);
+     if(r.g==='PDF'&&query.phrase.includes('图鉴'))r.score+=50;
      if(query.hare&&r.hares){seenHares++;r.score+=300+3*r.hares}
      all.push(r);
+   }
+   if(mode!=='pages'||!sel.value)all.sort((a,b)=>b.score-a.score);
+   if(targetId&&all.some(r=>r.id.toLowerCase().replace(/[-_]/g,'')===targetId)){
+     all=all.filter(r=>r.id.toLowerCase().replace(/[-_]/g,'')===targetId);
+   }
+   if(mode==='all'||mode==='recent'&&style.value==='rep'){
+     const shown=new Set();
+     all=all.filter(r=>{
+       if(!r.batch||!r.rep)return true;
+       if(shown.has(r.rep))return false;
+       shown.add(r.rep);return true;
+     });
    }
    totalHit=all.length;
    if(!seenHares)onlyHares=false;
    if(onlyHares)all=all.filter(r=>r.hares);
-   if(mode!=='pages'||!sel.value)all.sort((a,b)=>b.score-a.score);
  }else if(mode==='all'){
    all=[...picks,...records.filter(r=>!isPick(r)),...pages];
  }else all=source;
@@ -96,6 +119,7 @@ function update(){
 function display(r){
  let meta=r.p?'文件第 '+r.p+' 页':r.id;
  let msg=r.p?r.title&&r.s?r.s.slice(0,52):'':r.g==='PDF'?r.note+(r.dup?' · 相同副本':''):isPick(r)?r.idea:(r.block!==r.id?'同组 · '+r.block:r.name);
+ if(r.batch&&!r.p&&r.g!=='PDF')msg=r.batch==='石窟线描'?r.desc:r.desc.split(' · ').at(-1)+' · 比较素材';
  if(r.p&&terms.length){
    const pos=Math.min(...terms.map(t=>r.s.toLowerCase().indexOf(t)).filter(i=>i>=0));
    if(isFinite(pos))msg=r.s.slice(Math.max(0,pos-14),pos+34);
@@ -121,7 +145,8 @@ function paint(){
    }
  }
  const msg=mode==='all'&&!terms.length?'含 '+picks.length+' 张精选，支持跨书页检索。':mode==='pages'?'页码按 PDF 文件计。检索词来自文字识别，供定位。':mode==='books'?'书目含 3 份重复副本。选书后可逐页查看。':mode==='picks'?'打开图片查看出处、关联图像和创作联想。':(warnings[sel.value]||'描述按相邻画面分组，点图可看原文件名。');
- const help=!terms.length?msg:query.exact?'按原词查找':seenHares&&!onlyHares?'已核对的三兔图排在前面':onlyHares?'图录与书页可能收录同一幅画':terms.length>1?'同时匹配「'+terms.join('」「')+'」':'优先显示题名与图注匹配项';
+ const recentHelp=sel.value==='纹样图鉴'?'含书目和 352 页预览，页码按文件计。':sel.value==='石窟线描'?'含莫高窟、克孜尔等地线描，点开可对照其他格式。':sel.value?'年代按素材包目录标记，仅作纹样比较。':'本次收录 7,400 个文件。跨朝代纹样供比较，点开可查看关联版本。';
+ const help=!terms.length?(mode==='recent'?recentHelp:msg):query.exact?'按原词查找':seenHares&&!onlyHares?'已核对的三兔图排在前面':onlyHares?'图录与书页可能收录同一幅画':terms.length>1?'同时匹配「'+terms.join('」「')+'」':'优先显示题名与图注匹配项';
  $('count').innerHTML='<b>'+all.length.toLocaleString()+' 项</b>　'+esc(help)+(terms.some(t=>t.includes('云'))?'　<a href="clouds/index.html">查看云专题的 30 张图例</a>':'');
  $('pager').innerHTML=all.length>per?'<button class="btn outline" id="before">上一页</button><span>'+(1+start/per)+' / '+Math.ceil(all.length/per)+'</span><button class="btn outline" id="after">下一页</button>':'';
  if($('before')){
@@ -176,6 +201,7 @@ function show(k,follow=false){
    (caution?'<p class="type">'+esc(caution)+'</p>':'')+
    (intro?'<p>'+esc(intro)+'</p>':'')+link+
    (r.idea?'<p><span class="type">创作联想</span><br>'+esc(r.idea)+'</p>':'')+
+   (ll.length&&r.batch&&!r.p&&r.g!=='PDF'?'<p class="type">关联版本　'+ll.map(i=>get(i).name.split('.').pop().toUpperCase()).join(' · ')+'</p>':'')+
    (ll.length?'<div class="related">'+ll.map(ref).join('')+'</div>':'')+
    (more?'<p class="note">'+esc(more)+'</p>':'')+
    (r.s?'<details><summary>书页检索词（文字识别，供定位）</summary><p>'+esc(r.s)+'</p></details>':'')+
@@ -220,7 +246,10 @@ info.onclick=e=>{const el=e.target.closest('[data-related]');if(el)show(el.datas
 pop.onkeydown=e=>{if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();turn(e.key==='ArrowRight'?1:-1)}};
 pop.onclick=e=>{if(e.target===pop)pop.close()};
 q.value=(q.value||new URLSearchParams(location.search).get('q')||'').slice(0,100);
-newTab('all');
+const init=new URLSearchParams(location.search);
+switchMode(init.get('tab')==='recent'?'recent':'all');
+if(mode==='recent'&&batches.includes(init.get('batch')))sel.value=init.get('batch');
+update();
 function syncItem(){
  const id=location.hash.slice(1);
  if(get(id))show(id);else if(pop.open)pop.close();
